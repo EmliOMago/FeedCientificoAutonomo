@@ -1,7 +1,7 @@
 # FeedCientificoAutonomo
 ## Game Design Document / Documento de Design do Sistema
 
-**Versão do documento:** 0.3.0 — Tradução no feed, temas e tratamento de falhas da IA  
+**Versão do documento:** 0.4.0 — Tradução do navegador e persistência dos pesos  
 **Tipo:** Portal de divulgação e acompanhamento científico  
 **Plataforma:** Web HTML5 / Progressive Web App (PWA)  
 **Hospedagem:** GitHub Pages  
@@ -18,7 +18,9 @@ A interface é uma página HTML5 estática, com suporte a PWA, português brasil
 
 Na abertura e na atualização manual, o coletor tenta consultar todas as categorias ativas. No ciclo periódico de cinco minutos, as categorias se alternam em lotes de até três por fonte acadêmica. A página também tenta atualizar ao voltar após pelo menos 15 segundos fora de foco, com intervalo mínimo de 30 segundos desde a última tentativa. A consulta respeita a espera solicitada pelas APIs.
 
-Os pesos são baixados mediante solicitação de uma função de IA e confirmação do usuário. O modelo é executado em um Web Worker. O resumo científico usa o resumo disponível via API. O resumo jornalístico usa o texto do feed. A tradução abrange o título e o resumo acadêmico disponibilizado pela fonte. No primeiro acesso à versão 0.2.0, a home oferece a tradução automática dos títulos visíveis como opção. Os títulos são processados um de cada vez e permanecem no idioma original até a conclusão. A tradução automática acompanha o idioma de apresentação e pode ser pausada ou desativada. A edição preserva o link original e identifica o texto gerado como automatizado.
+A tradução automática do feed e do painel usa a API Translator do navegador quando disponível. Se um par de idiomas ainda precisar ser preparado, o portal oferece a ação solicitada pelo Chrome. As traduções acompanham o idioma de apresentação e podem ser desativadas. A janela compacta acompanha o texto da lista principal.
+
+O DeepSeek gera resumos e explicações mediante solicitação. A inferência roda em um Web Worker. O resumo científico usa o texto disponível via API, e o jornalístico usa o texto do feed. O portal guarda a variante do modelo em disco antes de iniciar a inferência, reaproveita arquivos existentes e mantém o link original. O repositório no Hugging Face oferece os arquivos para download e a inferência local precisa dos pesos da variante usada.
 
 O histórico guarda artigos com suas sínteses e traduções em IndexedDB. A cota lógica de 200 MB é medida pela representação JSON em UTF-8. A limpeza prioriza itens antigos desafixados e tenta reduzir para 190 MB. Em caso de saturação por itens fixados, os fixados mais antigos só são retirados até restabelecer o teto. Preferências, cache da interface e cache do modelo são medidos à parte.
 
@@ -119,8 +121,6 @@ Responsável por:
 
 - Resumir notícias.
 - Resumir pesquisas científicas.
-- Traduzir títulos.
-- Traduzir resumos.
 - Explicar conceitos técnicos.
 - Diferenciar resultados experimentais de hipóteses.
 - Apresentar limitações metodológicas identificadas no texto original.
@@ -290,17 +290,17 @@ O sistema deverá:
 
 ## 6.3. Funções
 
-O DeepSeek será responsável por três operações principais:
+O DeepSeek ficará responsável por três operações principais:
 
 1. Resumo jornalístico.
 2. Resumo científico.
-3. Tradução.
+3. Explicação de conceitos.
 
 Os resumos deverão preservar nomes, números, resultados e limitações descritos nas fontes.
 
 A IA não poderá inventar resultados ou apresentar inferências como descobertas confirmadas.
 
-Os textos produzidos pela IA devem ter identificação de origem. Saídas sem texto válido ou dominadas por pontuação repetida são descartadas. Resultados inválidos salvos pela versão anterior são removidos na abertura. O processamento pode repetir em WASM se o WebGPU falhar, respeitando a escolha de download.
+Os textos produzidos pela IA devem ter identificação de origem. Saídas sem texto válido ou dominadas por pontuação repetida são descartadas. Resultados inválidos salvos pela versão anterior são removidos na abertura. Se o motor devolver um código numérico durante a geração, o portal pode tentar um trecho menor com os pesos já carregados. WASM pode ser usado após falha em WebGPU, com confirmação quando a variante ainda precisar ser baixada.
 
 A IA deverá utilizar apenas o conteúdo efetivamente disponível no sistema. Quando não houver texto suficiente, deverá informar a limitação.
 
@@ -353,7 +353,7 @@ A quantidade de títulos apresentados deverá ser calculada conforme a altura di
 
 O mini aplicativo acompanha a lista filtrada, calcula quantos títulos mostrar pela altura da janela e atualiza a lista após uma nova coleta.
 
-A interface compacta acompanha o texto exibido na lista principal, incluindo traduções feitas pelo DeepSeek e mudanças realizadas na página principal pelo tradutor do Chrome. A abertura do compacto por si só não inicia o download do modelo.
+A interface compacta acompanha o texto exibido na lista principal, incluindo traduções automáticas e mudanças realizadas na página principal pelo tradutor de página do Chrome. A abertura do compacto por si só não inicia o download do modelo.
 
 Quando o navegador não suportar Document Picture-in-Picture, deverá existir uma alternativa de janela compacta convencional ou apresentação dentro da própria página.
 
@@ -382,7 +382,7 @@ O usuário deverá poder:
 - Ativar e desativar categorias.
 - Escolher o idioma de apresentação.
 - Selecionar o tema visual entre Sistema, Verde claro, Preto e cinza e Azul claro. A preferência local também vale no modo compacto.
-- Habilitar ou desabilitar traduções.
+- Habilitar ou desabilitar a tradução automática pelo navegador.
 - Consultar o armazenamento utilizado.
 - Limpar o histórico.
 - Solicitar atualização manual.
@@ -424,7 +424,7 @@ Entregar um portal funcional que:
 2. Organize descobertas por categoria.
 3. Apresente títulos em um feed.
 4. Permita abrir menus dinâmicos.
-5. Gere resumos e traduções localmente com DeepSeek.
+5. Gere resumos e explicações com DeepSeek e traduza com o navegador.
 6. Disponibilize links para notícias e pesquisas originais.
 7. Mantenha histórico local limitado a 200 MB.
 8. Atualize automaticamente a cada cinco minutos.

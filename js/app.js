@@ -1,7 +1,9 @@
 import {categories, classify, collectProvider, collectRSS, doiUrl, enrichDoi, httpUrl, normalize, parseFeed} from './sources.js';
-import {MAX_BYTES, historySize, read, unique, updateArticles, writeSetting} from './store.js?v=2';
-import {label} from './labels.js?v=2';
+import {MAX_BYTES, historySize, read, unique, updateArticles, writeSetting} from './store.js?v=3';
+import {label} from './labels.js?v=3';
 import {validGenerated} from './ai-output.js';
+import {createBrowserTranslation, translationOptions} from './browser-translation.js';
+import {modelCached} from './model-cache.js';
 
 const $ = selector => document.querySelector(selector);
 const make = (tag, text, className) => {
@@ -26,7 +28,7 @@ const link = (text, url, style = '') => {
 const providers = ['Crossref', 'OpenAlex'];
 const miniPanel = $('#mini');
 const defaults = {
-  lang: 'pt', theme: 'system', ai: true, translation: true, autoTitles: null, device: 'auto',
+  lang: 'pt', theme: 'system', ai: true, browserTranslation: true, device: 'auto',
   disabled: [], custom: [], sources: [], status: {}
 };
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
@@ -59,8 +61,10 @@ let aiIdle;
 let aiJob;
 const aiConsent = new Set();
 let preferCpu = false;
-let autoPause = '';
-let autoTimer;
+const translator = createBrowserTranslation(globalThis.Translator);
+let pendingTranslation;
+let translationQueued = false;
+let translationRunning = false;
 let miniFrame;
 let miniWindow;
 let miniObserver;
@@ -77,10 +81,10 @@ function generated(item, operation) {
   const text = item.generated?.[keyOf(operation)];
   return validGenerated(text) ? text : '';
 }
-const displayTitle = item => settings.translation && generated(item, 'title') || item.title;
-const feedTitle = item => settings.autoTitles === true ? displayTitle(item) : item.title;
-const sameLanguage = item => item.language?.toLowerCase().split(/[-_]/)[0] === settings.lang;
-const autoEnabled = () => ready && settings.ai && settings.translation && settings.autoTitles === true;
+function translatedText(item, text) {
+  return settings.browserTranslation && translator.get(text, translationOptions(item, settings.lang)) || '';
+}
+const displayTitle = item => translatedText(item, item.title) || item.title;
 const dateTime = value => new Intl.DateTimeFormat(locale(), {timeStyle: 'short'}).format(value);
 const formatDate = value => value ? new Intl.DateTimeFormat(locale(), {dateStyle: 'medium', timeZone: 'UTC'}).format(new Date(value)) : '';
 function storageText() {
@@ -163,7 +167,7 @@ function renderRows(list, articles, compact, getTitle) {
       title.textContent = text;
       title.dataset.source = text;
     }
-    const translated = settings.autoTitles === true && settings.translation && Boolean(generated(item, 'title'));
+    const translated = Boolean(translatedText(item, item.title));
     title.title = translated ? t('translated') : '';
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
   });
@@ -184,10 +188,10 @@ function renderStatus() {
     ? `${t('updated')} ${dateTime(lastRefresh)} · ${refreshError ? t('failed') : t('idle')}`
     : (refreshError ? t('failed') : t('idle'));
 }
-function renderFeed() {
+function renderFeed(translate = true) {
   const visible = visibleItems();
   const active = document.activeElement?.dataset.article;
-  renderRows(feed, visible.slice(0, limit), false, feedTitle);
+  renderRows(feed, visible.slice(0, limit), false, displayTitle);
   if (active && document.activeElement?.dataset.article !== active) {
     [...feed.querySelectorAll('button')].find(node => node.dataset.article === active)?.focus({preventScroll: true});
   }
@@ -202,7 +206,7 @@ function renderFeed() {
   $('#size').textContent = storageText();
   $('#storage-status').textContent = `${t('storage')} · ${storageText()}`;
   renderMini();
-  queueTitles();
+  if (translate) queueTranslations();
 }
 function scheduleMini() {
   if ((!miniWindow && !$('#mini-dialog').open) || miniFrame) return;
@@ -220,7 +224,7 @@ function renderMini() {
   const displayed = new Map([...feed.children].map(row =>
     [row.dataset.article, row.querySelector('.article-title')?.textContent]));
   // Chrome translates the opener. Read what it displays, including changes made after PiP opened.
-  renderRows(list, visible.slice(0, count), true, item => displayed.get(item.id) || feedTitle(item));
+  renderRows(list, visible.slice(0, count), true, item => displayed.get(item.id) || displayTitle(item));
   list.style.maxHeight = Math.max(58, height - 80) + 'px';
   const counter = miniPanel.querySelector('#mini-count');
   const countLabel = $('#count').textContent || countText(visible.length);
@@ -240,7 +244,7 @@ async function openMini() {
       const pip = await window.documentPictureInPicture.requestWindow({width: 500, height: 390});
       const css = pip.document.createElement('link');
       css.rel = 'stylesheet';
-      css.href = new URL('../style.css?v=2', import.meta.url).href;
+      css.href = new URL('../style.css?v=3', import.meta.url).href;
       pip.document.head.append(css);
       pip.document.title = t('compact');
       pip.document.documentElement.lang = document.documentElement.lang;
@@ -283,7 +287,13 @@ function openReader(item, fromMini = false) {
   if (!$('#reader').open) $('#reader').showModal();
   renderReader();
 }
-function renderReader() {
+function activeRecord() {
+  const item = $('#reader').open ? byId.get(selected) : null;
+  if (!item || readerTab === item.kind) return item;
+  const refs = related(item);
+  return refs.find(ref => ref.doi === readerDoi) || refs[0];
+}
+function renderReader(translate = true) {
   if (!$('#reader').open) return;
   const item = byId.get(selected);
   if (!item) {
@@ -291,7 +301,7 @@ function renderReader() {
     return;
   }
   const refs = related(item);
-  const record = readerTab === item.kind ? item : refs.find(ref => ref.doi === readerDoi) || refs[0];
+  const record = activeRecord();
   $('#reader-type').textContent = t(readerTab);
   $('#reader-title').textContent = (record?.title && displayTitle(record)) || displayTitle(item);
   $('#reader-meta').textContent = [record?.providers?.join(' · '), formatDate(record?.date), record?.venue, record?.publisher,
@@ -333,12 +343,12 @@ function renderReader() {
     picker.append(select);
     content.append(picker);
   }
-  if (settings.translation && generated(record, 'title')) {
+  if (record.title && translatedText(record, record.title)) {
     content.append(make('p', `${t('translated')} · ${t('originalTitle')}: ${record.title}`, 'meta'));
   }
   const summary = generated(record, readerTab);
-  const translated = settings.translation && generated(record, 'abstract');
   const excerpt = record.text?.slice(0, 2400);
+  const translated = excerpt && translatedText(record, excerpt);
   const original = link('', record.url, 'read-original');
   const heading = summary ? t('automated') : translated ? t('translated')
     : excerpt ? t(record.kind === 'news' ? 'sourceText' : 'sourceAbstract') : '';
@@ -364,15 +374,15 @@ function renderReader() {
       actions.append(aiButton('generate', readerTab, record));
       if (record.kind === 'work') actions.append(aiButton('explain', 'explain', record));
     }
-    if (settings.ai && settings.translation && !sameLanguage(record)) {
-      actions.append(aiButton('translateTitle', 'title', record));
-      if (record.kind === 'work' && record.text?.length >= 100) actions.append(aiButton('translateAbstract', 'abstract', record));
-    }
     const pin = button(t(record.pinned ? 'unpin' : 'pin'), () => pinRecord(record));
     pin.dataset.action = 'pin';
     actions.append(pin);
   }
-  if (aiJob && !aiJob.automatic) {
+  if (pendingTranslation?.sourceLanguage &&
+      pendingTranslation.sourceLanguage === translationOptions(record, settings.lang)?.sourceLanguage) {
+    actions.append(button(t('prepareTranslation'), () => activateTranslation()));
+  }
+  if (aiJob) {
     const cancel = button(t('cancel'), () => stopAI());
     cancel.dataset.action = 'cancel';
     actions.append(cancel);
@@ -384,7 +394,7 @@ function renderReader() {
     block.append(make('strong', t('explanation')), make('p', explanation));
     content.append(block);
   }
-  const message = make('p', (!aiJob?.automatic && aiJob?.message) || readerNote, 'reader-note meta');
+  const message = make('p', aiJob?.message || readerNote, 'reader-note meta');
   message.id = 'reader-note';
   message.setAttribute('role', 'status');
   content.append(message);
@@ -403,11 +413,12 @@ function renderReader() {
   }
   if (activeAction) [...content.querySelectorAll('[data-action]')]
     .find(node => node.dataset.action === activeAction)?.focus({preventScroll: true});
+  if (translate) queueTranslations();
 }
 function aiButton(name, operation, record) {
   const control = button(t(name), () => runAI(operation, record));
   control.dataset.action = operation;
-  control.disabled = Boolean(aiJob && !aiJob.automatic);
+  control.disabled = Boolean(aiJob);
   return control;
 }
 async function pinRecord(record) {
@@ -432,37 +443,75 @@ async function lookupResearch(doi, control) {
   renderReader();
 }
 
-function showTranslation() {
-  $('#translation-choice').hidden = !ready || settings.autoTitles !== null;
-  const progress = $('#translation-progress');
-  progress.hidden = !autoEnabled() || (!aiJob?.automatic && !autoPause);
-  const state = autoPause === 'error' ? 'autoFailed' : 'autoPaused';
-  $('#translation-message').textContent = autoPause ? t(state) : aiJob?.message || t('autoWorking');
-  $('#pause-titles').textContent = t(autoPause ? 'resume' : 'pause');
+function showTranslation(message, options) {
+  pendingTranslation = options;
+  $('#translation-progress').hidden = !settings.browserTranslation || !message;
+  $('#translation-message').textContent = message || '';
+  $('#activate-translator').hidden = !options;
 }
-function setAutomaticTitles(value) {
-  settings.autoTitles = value;
-  autoPause = '';
-  if (value) {
-    settings.ai = true;
-    settings.translation = true;
-  } else if (aiJob?.automatic) {
-    stopAI();
+async function activateTranslation(options = pendingTranslation) {
+  if (!options || !settings.browserTranslation) return;
+  showTranslation(t('translationPreparing'));
+  try {
+    const result = await translator.getSession(options, {
+      activate: true,
+      monitor(progress) {
+        progress.addEventListener('downloadprogress', ({loaded}) => {
+          showTranslation(t('translationPreparing') + ' ' + Math.round(loaded * 100) + '%');
+        });
+      }
+    });
+    if (result.status === 'available') queueTranslations();
+    else showTranslation(t('translationNeeded'), options);
+  } catch {
+    showTranslation(t('translationFailed'), options);
   }
-  saveSettings();
-  renderSettings();
-  renderFeed();
-  showTranslation();
 }
-function queueTitles() {
-  if (autoTimer || !autoEnabled() || aiJob || autoPause || $('#reader').open || $('#settings').open) return;
-  autoTimer = setTimeout(() => {
-    autoTimer = undefined;
-    if (!autoEnabled() || aiJob || autoPause || $('#reader').open || $('#settings').open) return;
-    const next = visibleItems().slice(0, limit).find(item =>
-      /\p{Letter}/u.test(item.title) && !sameLanguage(item) && !generated(item, 'title'));
-    if (next) runAI('title', next, true);
-  }, 180);
+function queueTranslations() {
+  if (!ready || !settings.browserTranslation || !translator.supported) return;
+  translationQueued = true;
+  if (!translationRunning) translateVisible();
+}
+async function translateVisible() {
+  translationRunning = true;
+  try {
+    while (translationQueued && settings.browserTranslation) {
+      translationQueued = false;
+      const target = settings.lang;
+      const records = visibleItems().slice(0, limit);
+      const reader = activeRecord();
+      const work = records.map(item => ({item, text: item.title, title: true}));
+      if (reader?.title && !records.some(item => item.id === reader.id)) work.push({item: reader, text: reader.title});
+      if (reader?.text) work.push({item: reader, text: reader.text.slice(0, 2400)});
+      const sessions = new Map();
+      let pending;
+      let failed = false;
+      let feedChanged = false;
+      let readerChanged = false;
+      for (const {item, text, title} of work) {
+        if (!settings.browserTranslation || settings.lang !== target) break;
+        const options = translationOptions(item, target);
+        if (!options || translator.get(text, options)) continue;
+        try {
+          const key = options.sourceLanguage;
+          if (!sessions.has(key)) sessions.set(key, await translator.getSession(options));
+          const {status, session} = sessions.get(key);
+          if (status === 'downloadable' || status === 'downloading') pending ??= options;
+          if (status === 'unavailable') failed = true;
+          if (!session) continue;
+          await translator.translate(text, options, session);
+          feedChanged ||= Boolean(title);
+          readerChanged ||= item.id === reader?.id;
+        } catch { failed = true; }
+      }
+      if (settings.lang !== target) continue;
+      if (settings.browserTranslation) showTranslation(pending ? t('translationNeeded') : failed ? t('translationFailed') : '', pending);
+      if (feedChanged) renderFeed(false);
+      if ((readerChanged || pending) && activeRecord()?.id === reader?.id && reader) renderReader(false);
+    }
+  } finally {
+    translationRunning = false;
+  }
 }
 function terminateAI() {
   clearTimeout(aiIdle);
@@ -473,94 +522,105 @@ function terminateAI() {
 function stopAI() {
   aiJob = undefined;
   terminateAI();
-  showTranslation();
   renderReader();
 }
-async function runAI(operation, record, automatic = false) {
-  if (!settings.ai || (aiJob && (automatic || !aiJob.automatic))) return;
-  if (aiJob?.automatic) stopAI();
+async function approveModel(device) {
+  if (aiConsent.has(device)) return true;
+  let cached = false;
+  try { cached = await modelCached(device); } catch { /* Cache access is verified by the worker. */ }
+  if (!cached && !confirm(t('consent').replace('{size}', device === 'wasm' ? '2,0 GB' : '1,4 GB'))) return false;
+  aiConsent.add(device);
+  navigator.storage?.persist?.().catch(() => {});
+  return true;
+}
+async function runAI(operation, record) {
+  if (!settings.ai || aiJob) return;
   const job = {
     message: t('loadingModel'), version: historyVersion, id: record.id, lang: settings.lang, operation,
-    source: (operation === 'title' ? record.title : record.text).slice(0, operation === 'abstract' ? 6500 : 4500),
-    automatic
+    source: record.text.slice(0, 3000)
   };
   aiJob = job;
-  if (!automatic) readerNote = '';
-  showTranslation();
+  readerNote = '';
   renderReader();
-  let device = 'wasm';
+  let device = aiDevice || 'wasm';
   try {
-    if (settings.device !== 'wasm' && !preferCpu) {
+    if (!aiDevice && settings.device !== 'wasm' && !preferCpu) {
       const adapter = await navigator.gpu?.requestAdapter();
       if (adapter?.features.has('shader-f16')) device = 'webgpu';
     }
-  } catch { /* CPU is available when WebGPU or shader-f16 is unavailable. */ }
+  } catch { /* WASM is available when the WebGPU adapter is not supported. */ }
   if (aiJob !== job) return;
-  if (!automatic && !aiConsent.has(device) && !autoEnabled()) {
-    const estimate = device === 'wasm' ? '2,0 GB' : '1,4 GB';
-    if (!confirm(t('consent').replace('{size}', estimate))) {
-      stopAI();
-      return;
-    }
-    aiConsent.add(device);
-  }
-  dispatchAI(job, device);
+  const approved = await approveModel(device);
+  if (aiJob !== job) return;
+  if (approved) dispatchAI(job, device);
+  else stopAI();
 }
 function dispatchAI(job, device) {
   clearTimeout(aiIdle);
   if (device !== aiDevice) terminateAI();
   try {
-    aiWorker ??= new Worker(new URL('./ai-worker.js?v=2', import.meta.url), {type: 'module'});
+    aiWorker ??= new Worker(new URL('./ai-worker.js?v=3', import.meta.url), {type: 'module'});
     aiDevice = device;
     job.device = device;
     aiWorker.onerror = event => failAI(job, {type: 'error', message: event.message});
     aiWorker.onmessage = ({data}) => finishAI(job, data);
-    aiWorker.postMessage({device, operation: job.operation, lang: job.lang, source: job.source});
+    aiWorker.postMessage({
+      device, operation: job.operation, lang: job.lang,
+      source: job.compact ? job.source.slice(0, 1300) : job.source, compact: job.compact
+    });
   } catch (error) {
     failAI(job, {type: 'error', message: error.message});
   }
 }
 function aiMessage(job, message) {
   job.message = message;
-  if (job.automatic) showTranslation();
-  else {
-    const note = $('#reader-note');
-    if (note) note.textContent = message;
-  }
+  const note = $('#reader-note');
+  if (note) note.textContent = message;
 }
-function failAI(job, data) {
+async function failAI(job, data) {
   if (aiJob !== job) return;
   const invalid = data.type === 'invalid';
+  const runtime = data.code === 'runtime';
+  if (runtime && data.phase === 'generate' && !job.compact) {
+    job.compact = true;
+    aiMessage(job, t('compactRetry'));
+    dispatchAI(job, job.device);
+    return;
+  }
   const gpuError = /webgpu|shader|gpu device|float16|execution provider|invalid logits|probabilit|\bnan\b/i.test(data.message || '');
-  if (job.device === 'webgpu' && (invalid || gpuError)) {
-    const accepted = job.automatic || autoEnabled() || aiConsent.has('wasm') || confirm(t('tryCPU'));
+  if (job.device === 'webgpu' && (invalid || runtime || gpuError)) {
+    const accepted = await approveModel('wasm');
+    if (aiJob !== job) return;
     if (accepted) {
-      if (!job.automatic && !autoEnabled()) aiConsent.add('wasm');
       preferCpu = true;
       aiMessage(job, t('cpuRetry'));
       dispatchAI(job, 'wasm');
       return;
     }
   }
-  if (job.automatic) autoPause = 'error';
-  else readerNote = [t(invalid ? 'invalidAnswer' : 'aiError'), data.message,
-    job.device === 'webgpu' ? t('wasmHint') : ''].filter(Boolean).join(' ');
+  if (data.message) console.warn('DeepSeek', job.device, data.phase, data.message);
+  const detail = invalid ? 'invalidAnswer' : runtime ? 'runtimeError' : data.code === 'storage' ? 'modelStorageError' : 'aiError';
+  readerNote = t(detail);
   stopAI();
 }
 async function finishAI(job, data) {
   if (aiJob !== job) return;
   if (data.type === 'error' || data.type === 'invalid') {
-    failAI(job, data);
+    await failAI(job, data);
     return;
   }
-  if (data.type === 'progress' || data.type === 'generating') {
-    const progress = `${t('loadingModel')} ${Math.round(data.percent || 0)}% · ${data.file || ''}`;
-    aiMessage(job, data.type === 'generating' ? t(job.automatic ? 'autoWorking' : 'writing') : progress);
+  if (data.type === 'download') {
+    const percent = data.percent === null ? '' : ' ' + data.percent + '%';
+    aiMessage(job, t('modelDownloading') + percent + ' · ' + data.file);
+    return;
+  }
+  if (data.type === 'loading' || data.type === 'generating') {
+    aiMessage(job, t(data.type === 'loading' ? 'modelLoadingDisk' : 'writing'));
     return;
   }
   if (data.type !== 'answer') return;
   if (!validGenerated(data.answer)) {
-    failAI(job, {type: 'invalid'});
+    await failAI(job, {type: 'invalid'});
     return;
   }
   try {
@@ -568,17 +628,12 @@ async function finishAI(job, data) {
       const fields = {generated: {[job.lang + ':' + job.operation]: data.answer}};
       useHistory(await updateArticles([], {patch: {id: job.id, fields}}));
     }
-  } catch {
-    if (job.automatic) autoPause = 'error';
-    else readerNote = t('localError');
-  }
+  } catch { readerNote = t('localError'); }
   if (aiJob === job) {
     aiJob = undefined;
     aiIdle = setTimeout(terminateAI, 2 * 60 * 1000);
   }
-  showTranslation();
-  renderFeed();
-  if (!job.automatic || selected === job.id) renderReader();
+  renderReader();
 }
 
 function setStatus(id, state, detail = '') {
@@ -622,9 +677,8 @@ function renderSources() {
 function renderSettings() {
   $('#language').value = settings.lang;
   $('#theme').value = settings.theme;
-  $('#auto-titles').checked = settings.autoTitles === true;
   $('#use-ai').checked = settings.ai;
-  $('#use-translation').checked = settings.translation;
+  $('#use-translation').checked = settings.browserTranslation;
   $('#device').value = settings.device;
   $('#category-settings').replaceChildren(...catalog().map(category => {
     const check = make('input');
@@ -789,25 +843,12 @@ function registerControls() {
   for (const root of [document.documentElement, document.body]) {
     translationObserver.observe(root, {attributes: true, attributeFilter: ['lang', 'dir', 'class']});
   }
-  $('#enable-titles').onclick = () => setAutomaticTitles(true);
-  $('#keep-titles').onclick = () => setAutomaticTitles(false);
-  $('#pause-titles').onclick = () => {
-    if (autoPause) {
-      autoPause = '';
-      queueTitles();
-    } else {
-      autoPause = 'paused';
-      if (aiJob?.automatic) stopAI();
-    }
-    showTranslation();
-  };
-  $('#auto-titles').onchange = event => setAutomaticTitles(event.target.checked);
+  $('#activate-translator').onclick = () => activateTranslation();
   $('#theme').onchange = event => {
     settings.theme = event.target.value;
     applyTheme();
     saveSettings();
   };
-  $('#settings').addEventListener('close', queueTitles);
   $('#search').oninput = () => { limit = pageSize; renderFeed(); };
   $('#more').onclick = () => { limit += pageSize; renderFeed(); };
   $('#refresh').onclick = () => refresh(true);
@@ -818,7 +859,6 @@ function registerControls() {
   $('#reader').addEventListener('close', () => {
     const row = [...$('#feed').querySelectorAll('button')].find(node => node.dataset.article === selected);
     row?.focus({preventScroll: true});
-    queueTitles();
   });
   $('#sources-button').onclick = () => { renderSources(); $('#source-dialog').showModal(); };
   $('#settings-button').onclick = () => { renderSettings(); $('#settings').showModal(); };
@@ -827,8 +867,7 @@ function registerControls() {
   $('#xml-file').onchange = importFeed;
   $('#language').onchange = event => {
     settings.lang = event.target.value;
-    autoPause = '';
-    if (aiJob?.automatic) stopAI();
+    showTranslation('');
     saveSettings();
     languageUI();
     renderSettings();
@@ -836,26 +875,21 @@ function registerControls() {
     renderFeed();
     renderStatus();
     renderSources();
-    showTranslation();
   };
   $('#use-ai').onchange = event => {
     settings.ai = event.target.checked;
     if (!settings.ai) stopAI();
     saveSettings();
-    showTranslation();
-    queueTitles();
   };
   $('#use-translation').onchange = event => {
-    settings.translation = event.target.checked;
-    if (!settings.translation && aiJob?.automatic) stopAI();
+    settings.browserTranslation = event.target.checked;
     saveSettings();
-    showTranslation();
+    showTranslation('');
     renderFeed();
   };
   $('#device').onchange = event => {
     settings.device = event.target.value;
     preferCpu = false;
-    autoPause = '';
     stopAI();
     saveSettings();
   };
@@ -916,7 +950,6 @@ async function start() {
   applyTheme();
   languageUI();
   registerControls();
-  showTranslation();
   renderFilters();
   renderFeed();
   renderStatus();

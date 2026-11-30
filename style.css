@@ -98,14 +98,11 @@ button:disabled { cursor: progress; opacity: .65; }
 h1, h2, h3, p { margin-top: 0; }
 h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; letter-spacing: -.055em; font-size: clamp(3rem, 8vw, 5.3rem); margin: 0 0 6px; line-height: .98; }
 .hero p { color: var(--muted); margin: 13px 0 0; }
-.translation-choice, .translation-progress {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px;
-  border: 1px solid var(--line); border-radius: 9px; padding: 14px 16px; background: var(--surface);
+.translation-progress {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px;
+  border: 1px solid var(--line); border-radius: 9px; padding: 7px 13px; background: var(--surface);
 }
-.translation-choice h2 { font-size: 1.05rem; margin: 0 0 5px; }
-.translation-choice p, #translation-message { margin: 0; font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
-.translation-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 7px; }
-.translation-progress { padding-block: 7px; }
+#translation-message { margin: 0; font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
 .toolbar { padding: 12px 0; border-top: 1px solid var(--line); }
 .search { display: flex; align-items: center; gap: 10px; padding: 0 12px; width: min(440px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .search span[aria-hidden] { font-size: 26px; line-height: 1; color: var(--green); }
@@ -131,6 +128,33 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; letter-sp
 footer { padding: 18px 0 32px; }
 dialog { width: min(640px, calc(100% - 28px)); max-height: 88vh; max-height: 88dvh; padding: 23px; border: 1px solid var(--line); border-radius: 13px; color: var(--ink); background: var(--surface); box-shadow: 0 16px 55px #102b2440; }
 dialog::backdrop { background: var(--backdrop); }
+#reader {
+  width: min(640px, calc(100% - 64px));
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+.reader-panel {
+  padding: 23px;
+  max-height: 84vh;
+  max-height: 84dvh;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: 0 16px 55px #102b2440;
+}
+#reader-close {
+  position: absolute;
+  z-index: 1;
+  top: -15px;
+  right: -25px;
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 12px #0003;
+}
+
 .dialog-head { align-items: baseline; margin-bottom: 12px; }
 .dialog-head h2 { margin: 0; }
 .close { border: 0; width: 36px; height: 36px; color: var(--ink); background: var(--soft); border-radius: 50%; font-size: 1.4rem; }
@@ -170,7 +194,7 @@ dialog h3 { margin-bottom: 7px; font-size: 1rem; }
   .topbar nav { gap: 1px; }
   .topbar nav .button { padding: 6px 9px; }
   .hero { align-items: start; flex-direction: column; padding-top: 34px; }
-  .translation-choice { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .translation-progress { align-items: flex-start; flex-direction: column; gap: 8px; }
   .toolbar { align-items: stretch; flex-direction: column; gap: 7px; }
   #sync-status { text-align: left; }
   .feed-section { padding: 15px 12px; }

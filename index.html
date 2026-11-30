@@ -7,8 +7,8 @@
   <meta name="description" content="Acompanhe publicações e notícias científicas diretamente das fontes, com histórico local.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=2">
-  <script type="module" src="./js/app.js?v=2"></script>
+  <link rel="stylesheet" href="./style.css?v=3">
+  <script type="module" src="./js/app.js?v=3"></script>
   <title>Feed Científico Autônomo</title>
 </head>
 <body>
@@ -28,19 +28,9 @@
       <p data-label="intro">Pesquisas e notícias para acompanhar a ciência direto das fontes.</p></div>
       <button type="button" id="refresh" class="button primary" data-label="refresh">↻ Atualizar feed</button>
     </section>
-    <section id="translation-choice" class="translation-choice" aria-labelledby="translation-heading" hidden>
-      <div>
-        <h2 id="translation-heading" data-label="translationHeading">Traduzir os títulos automaticamente?</h2>
-        <p data-label="translationIntro">O DeepSeek traduz no navegador. O primeiro uso pode baixar cerca de 1,4 GB com WebGPU ou 2,0 GB com CPU. Se o WebGPU falhar, os pesos de CPU podem ser baixados em seguida.</p>
-      </div>
-      <div class="translation-actions">
-        <button type="button" class="button primary" id="enable-titles" data-label="enableTitles">Ativar tradução</button>
-        <button type="button" class="button secondary" id="keep-titles" data-label="keepTitles">Manter títulos originais</button>
-      </div>
-    </section>
     <div id="translation-progress" class="translation-progress" hidden>
       <span id="translation-message" role="status"></span>
-      <button type="button" class="button secondary" id="pause-titles"></button>
+      <button type="button" class="button secondary" id="activate-translator" data-label="prepareTranslation">Preparar tradutor do Chrome</button>
     </div>
     <p id="notice" class="notice" role="status" hidden></p>
     <div class="toolbar">
@@ -59,11 +49,14 @@
   </main>
 
   <dialog id="reader" aria-labelledby="reader-title">
-    <div class="dialog-head"><span id="reader-type" class="type"></span><button type="button" class="close" aria-label="Fechar" data-close>×</button></div>
-    <h2 id="reader-title"></h2>
-    <p id="reader-meta" class="meta"></p>
-    <div id="reader-tabs" class="tabs"></div>
-    <div id="reader-content"></div>
+    <button type="button" id="reader-close" class="close" aria-label="Fechar" data-close>×</button>
+    <div class="reader-panel">
+      <div class="dialog-head"><span id="reader-type" class="type"></span></div>
+      <h2 id="reader-title"></h2>
+      <p id="reader-meta" class="meta"></p>
+      <div id="reader-tabs" class="tabs"></div>
+      <div id="reader-content"></div>
+    </div>
   </dialog>
 
   <dialog id="source-dialog" aria-labelledby="source-title">
@@ -95,9 +88,7 @@
       </select>
     </label>
     <label class="check"><input type="checkbox" id="use-ai"><span data-label="allowAI">Permitir IA local sob demanda</span></label>
-    <label class="check"><input type="checkbox" id="use-translation"><span data-label="allowTranslation">Exibir opções de tradução</span></label>
-    <label class="check"><input type="checkbox" id="auto-titles"><span data-label="autoTitles">Traduzir títulos automaticamente no feed</span></label>
-    <p class="meta" id="auto-titles-estimate" data-label="translationIntro">O DeepSeek traduz no navegador. O primeiro uso pode baixar cerca de 1,4 GB com WebGPU ou 2,0 GB com CPU. Se o WebGPU falhar, os pesos de CPU podem ser baixados em seguida.</p>
+    <label class="check"><input type="checkbox" id="use-translation"><span data-label="allowTranslation">Traduzir automaticamente com o Chrome</span></label>
     <label><span data-label="aiDevice">Processamento da IA</span><select id="device"><option value="auto" data-label="autoDevice">Automático (WebGPU quando disponível)</option><option value="wasm">WASM (CPU)</option></select></label>
     <fieldset><legend data-label="activeCategories">Categorias ativas</legend><div id="category-settings"></div></fieldset>
     <form id="category-form">
