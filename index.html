@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d302b">
+  <meta name="description" content="Acompanhe publicações e notícias científicas diretamente das fontes, com histórico local.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./js/app.js"></script>
+  <title>Feed Científico Autônomo</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame topbar-inner">
+      <a class="brand" href="./"><img src="./assets/icon.svg" alt="" width="35" height="35"><span>Feed Científico<br><strong>Autônomo</strong></span></a>
+      <nav aria-label="Opções do portal">
+        <button type="button" id="compact-button" class="button ghost" data-label="compact">Modo compacto</button>
+        <button type="button" id="sources-button" class="button ghost" data-label="sources">Fontes</button>
+        <button type="button" id="settings-button" class="button ghost" data-label="settings">Configurações</button>
+      </nav>
+    </div>
+  </header>
+  <main class="frame">
+    <section class="hero" aria-labelledby="page-title">
+      <div><h1 id="page-title" data-label="heading">Feed científico</h1>
+      <p data-label="intro">Pesquisas e notícias para acompanhar a ciência direto das fontes.</p></div>
+      <button type="button" id="refresh" class="button primary" data-label="refresh">↻ Atualizar feed</button>
+    </section>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <div class="toolbar">
+      <label class="search"><span class="sr-only" data-label="search">Buscar no feed</span><span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="Buscar no feed"></label>
+      <p id="sync-status" role="status"></p>
+    </div>
+    <div id="filters" class="filters" aria-label="Categorias"></div>
+    <section class="feed-section" aria-labelledby="feed-heading">
+      <div class="feed-heading"><h2 id="feed-heading" data-label="recent">Publicações recentes</h2><span id="count"></span></div>
+      <ul id="feed"></ul>
+      <p id="empty" class="empty" role="status"></p>
+      <button type="button" id="more" class="button secondary" data-label="more" hidden>Ver mais</button>
+    </section>
+    <footer><span data-label="local">Histórico e preferências neste dispositivo</span><span id="size"></span></footer>
+    <noscript>Ative o JavaScript para consultar o feed.</noscript>
+  </main>
+
+  <dialog id="reader" aria-labelledby="reader-title">
+    <div class="dialog-head"><span id="reader-type" class="type"></span><button type="button" class="close" aria-label="Fechar" data-close>×</button></div>
+    <h2 id="reader-title"></h2>
+    <p id="reader-meta" class="meta"></p>
+    <div id="reader-tabs" class="tabs"></div>
+    <div id="reader-content"></div>
+  </dialog>
+
+  <dialog id="source-dialog" aria-labelledby="source-title">
+    <div class="dialog-head"><h2 id="source-title" data-label="sources">Fontes</h2><button class="close" aria-label="Fechar" data-close>×</button></div>
+    <ul id="source-list" class="source-list"></ul>
+    <form id="source-form">
+      <h3 data-label="addFeed">Cadastrar RSS ou Atom</h3>
+      <label><span data-label="name">Nome</span><input name="name" maxlength="100"></label>
+      <label><span data-label="address">Endereço do feed</span><input name="url" type="url" placeholder="https://"></label>
+      <div class="form-columns">
+        <label><span data-label="language">Idioma</span><select name="language"><option value="pt">Português</option><option value="en">English</option><option value="" data-label="other">Outro ou desconhecido</option></select></label>
+        <label><span data-label="category">Categoria</span><select name="category" id="source-category" multiple size="3"></select></label>
+      </div>
+      <button class="button primary" data-label="addSource">Testar e cadastrar</button>
+      <label class="import"><span data-label="importXml">Importar arquivo RSS/XML</span><input type="file" id="xml-file" accept=".xml,.rss,.atom,application/xml,text/xml"></label>
+      <p id="source-message" class="meta" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="dialog-head"><h2 id="settings-title" data-label="settings">Configurações</h2><button class="close" aria-label="Fechar" data-close>×</button></div>
+    <label><span data-label="displayLanguage">Idioma de apresentação</span><select id="language"><option value="pt">Português</option><option value="en">English</option></select></label>
+    <label class="check"><input type="checkbox" id="use-ai"><span data-label="allowAI">Permitir IA local sob demanda</span></label>
+    <label class="check"><input type="checkbox" id="use-translation"><span data-label="allowTranslation">Exibir opções de tradução</span></label>
+    <label><span data-label="aiDevice">Processamento da IA</span><select id="device"><option value="auto" data-label="autoDevice">Automático (WebGPU quando disponível)</option><option value="wasm">WASM (CPU)</option></select></label>
+    <fieldset><legend data-label="activeCategories">Categorias ativas</legend><div id="category-settings"></div></fieldset>
+    <form id="category-form">
+      <h3 data-label="newCategory">Nova categoria</h3>
+      <label><span data-label="name">Nome</span><input name="name" required maxlength="80"></label>
+      <label><span data-label="keywords">Termos de busca separados por vírgulas</span><input name="keywords" required maxlength="240"></label>
+      <button class="button secondary" data-label="addCategory">Adicionar categoria</button>
+    </form>
+    <p id="storage-status" class="meta"></p>
+    <button type="button" id="clear-history" class="button secondary" data-label="clearHistory">Limpar histórico</button>
+  </dialog>
+
+  <dialog id="mini-dialog" class="mini-dialog" aria-label="Modo compacto">
+    <section id="mini" class="mini">
+      <div class="mini-bar"><span id="mini-count"></span><button type="button" id="mini-refresh" class="button secondary" aria-label="Atualizar feed">↻</button><button type="button" id="mini-close" class="close" aria-label="Fechar">×</button></div>
+      <ul id="mini-list"></ul>
+    </section>
+  </dialog>
+</body>
+</html>
