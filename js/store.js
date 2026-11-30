@@ -1,3 +1,5 @@
+import {validGenerated} from './ai-output.js';
+
 export const MAX_BYTES = 200_000_000;
 const TARGET_BYTES = 190_000_000;
 const encoder = new TextEncoder();
@@ -49,7 +51,7 @@ function merge(existing, incoming) {
   if ((existing.text?.length ?? 0) > (incoming.text?.length ?? 0)) item.text = existing.text;
   return item;
 }
-export async function updateArticles(incoming, {clear = false, patch} = {}) {
+export async function updateArticles(incoming, {clear = false, patch, cleanGenerated = false} = {}) {
   const db = await database;
   const transaction = db.transaction('articles', 'readwrite');
   const done = transactionDone(transaction);
@@ -64,6 +66,15 @@ export async function updateArticles(incoming, {clear = false, patch} = {}) {
   request.onsuccess = () => {
     const all = new Map(request.result.map(item => [item.id, item]));
     const changed = new Set();
+    if (cleanGenerated) {
+      for (const item of all.values()) {
+        const entries = Object.entries(item.generated ?? {});
+        const kept = entries.filter(([, text]) => validGenerated(text));
+        if (kept.length === entries.length) continue;
+        item.generated = Object.fromEntries(kept);
+        changed.add(item.id);
+      }
+    }
     for (const item of incoming) {
       const existing = all.get(item.id);
       all.set(item.id, merge(existing ?? {firstSeen: new Date().toISOString()}, item));

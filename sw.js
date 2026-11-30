@@ -1,8 +1,8 @@
-const CACHE = 'feed-cientifico-shell-v1';
+const CACHE = 'feed-cientifico-shell-v2';
 const PATHS = [
-  './', './index.html', './style.css', './manifest.webmanifest', './assets/icon.svg',
-  './assets/icon-192.png', './assets/icon-512.png', './js/app.js', './js/labels.js',
-  './js/sources.js', './js/store.js', './js/ai-worker.js'
+  './', './index.html', './style.css?v=2', './manifest.webmanifest', './assets/icon.svg',
+  './assets/icon-192.png', './assets/icon-512.png', './js/app.js?v=2', './js/labels.js?v=2',
+  './js/sources.js', './js/store.js?v=2', './js/ai-worker.js?v=2', './js/ai-output.js'
 ];
 const shell = new Set(PATHS.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener('install', event => {

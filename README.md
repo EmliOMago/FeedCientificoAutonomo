@@ -1,5 +1,7 @@
 # Feed Científico Autônomo
 
+**Versão 0.2.0**
+
 Portal HTML5 de pesquisas e notícias científicas. O navegador consulta as fontes, organiza o feed e guarda o histórico no dispositivo. Funciona como site estático compatível com GitHub Pages.
 
 - [GDD](docs/GDD.md)
@@ -26,6 +28,7 @@ Em um repositório exclusivo para este projeto, você pode colocar o conteúdo d
 
 - Abra um título para ver os dados da fonte, o trecho ou resumo disponível e o link original. Notícias com DOI vinculado oferecem a aba **Pesquisa**.
 - Use **Fontes** para cadastrar RSS ou Atom. O servidor do feed precisa autorizar a leitura direta pelo navegador. Se o acesso direto falhar, importe o XML. Ao importar um arquivo com links relativos, preencha também o endereço original do feed para resolvê-los.
-- Use **Configurações** para gerenciar categorias ativas, adicionar buscas, alternar idioma e limpar o histórico. As fontes acadêmicas podem limitar a frequência de consultas.
-- Para usar o DeepSeek, abra um artigo e solicite uma ação de IA. O primeiro uso pode baixar cerca de 1,4 GB com WebGPU ou 2,0 GB com WASM. Consulte o texto da fonte junto com a síntese automatizada.
-- O modo compacto usa uma janela flutuante quando o navegador oferece Document Picture-in-Picture. Em outros navegadores, abre um painel compacto na própria página.
+- Use **Configurações** para gerenciar categorias ativas, adicionar buscas, alternar idioma, selecionar o tema e limpar o histórico. O tema **Preto e cinza** está disponível junto com Verde claro, Azul claro e Sistema. As fontes acadêmicas podem limitar a frequência de consultas.
+- Na primeira visita a esta versão, escolha **Ativar tradução** ou **Manter títulos originais** na home. Com a tradução ativa, o DeepSeek traduz os títulos visíveis para o idioma escolhido em Configurações. Os títulos aparecem de imediato no idioma original e são substituídos à medida que a tradução termina. A preferência pode ser alterada nas Configurações.
+- Para resumos, traduções manuais e explicações, abra um artigo e solicite a ação. O primeiro uso pode baixar cerca de 1,4 GB com WebGPU ou 2,0 GB com WASM. Se a geração em WebGPU falhar, a tentativa por CPU pode precisar de um segundo download. Consulte o texto da fonte junto com a síntese automatizada.
+- O modo compacto usa uma janela flutuante quando o navegador oferece Document Picture-in-Picture. Em outros navegadores, abre um painel compacto na própria página. Para usar a tradução nativa do Chrome no modo compacto, traduza a **página principal**. O compacto acompanha o texto que aparece nessa lista, inclusive se a tradução do Chrome for acionada depois de abrir a janela.

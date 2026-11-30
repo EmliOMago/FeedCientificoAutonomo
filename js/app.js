@@ -1,6 +1,7 @@
 import {categories, classify, collectProvider, collectRSS, doiUrl, enrichDoi, httpUrl, normalize, parseFeed} from './sources.js';
-import {MAX_BYTES, historySize, read, unique, updateArticles, writeSetting} from './store.js';
-import {label} from './labels.js';
+import {MAX_BYTES, historySize, read, unique, updateArticles, writeSetting} from './store.js?v=2';
+import {label} from './labels.js?v=2';
+import {validGenerated} from './ai-output.js';
 
 const $ = selector => document.querySelector(selector);
 const make = (tag, text, className) => {
@@ -24,7 +25,12 @@ const link = (text, url, style = '') => {
 };
 const providers = ['Crossref', 'OpenAlex'];
 const miniPanel = $('#mini');
-const defaults = {lang: 'pt', ai: true, translation: true, device: 'auto', disabled: [], custom: [], sources: [], status: {}};
+const defaults = {
+  lang: 'pt', theme: 'system', ai: true, translation: true, autoTitles: null, device: 'auto',
+  disabled: [], custom: [], sources: [], status: {}
+};
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const feed = $('#feed');
 const interval = 5 * 60 * 1000;
 const pageSize = 36;
 let settings = {...defaults};
@@ -51,7 +57,11 @@ let aiWorker;
 let aiDevice;
 let aiIdle;
 let aiJob;
-let aiConsent = new Set();
+const aiConsent = new Set();
+let preferCpu = false;
+let autoPause = '';
+let autoTimer;
+let miniFrame;
 let miniWindow;
 let miniObserver;
 let historyVersion = 0;
@@ -63,7 +73,14 @@ const categoryName = category => settings.lang === 'en' ? category.en || categor
 const status = id => settings.status[id] ?? {};
 const activeCategories = () => catalog().filter(category => !settings.disabled.includes(category.id));
 const keyOf = operation => settings.lang + ':' + operation;
-const displayTitle = item => settings.translation && item.generated?.[keyOf('title')] || item.title;
+function generated(item, operation) {
+  const text = item.generated?.[keyOf(operation)];
+  return validGenerated(text) ? text : '';
+}
+const displayTitle = item => settings.translation && generated(item, 'title') || item.title;
+const feedTitle = item => settings.autoTitles === true ? displayTitle(item) : item.title;
+const sameLanguage = item => item.language?.toLowerCase().split(/[-_]/)[0] === settings.lang;
+const autoEnabled = () => ready && settings.ai && settings.translation && settings.autoTitles === true;
 const dateTime = value => new Intl.DateTimeFormat(locale(), {timeStyle: 'short'}).format(value);
 const formatDate = value => value ? new Intl.DateTimeFormat(locale(), {dateStyle: 'medium', timeZone: 'UTC'}).format(new Date(value)) : '';
 function storageText() {
@@ -121,13 +138,42 @@ function renderFilters() {
 }
 function articleRow(item, compact) {
   const row = make('li');
-  const control = button(item.title, () => openReader(item, compact), 'item');
+  const control = button('', () => {
+    const current = byId.get(item.id);
+    if (current) openReader(current, compact);
+  }, 'item');
   const arrow = make('span', '›', 'arrow');
   arrow.ariaHidden = 'true';
-  control.append(arrow);
+  control.append(make('span', '', 'article-title'), arrow);
   control.dataset.article = item.id;
   row.append(control);
+  row.dataset.article = item.id;
   return row;
+}
+function renderRows(list, articles, compact, getTitle) {
+  const existing = new Map([...list.children].map(row => [row.dataset.article, row]));
+  const wanted = new Set(articles.map(item => item.id));
+  for (const [id, row] of existing) if (!wanted.has(id)) row.remove();
+  articles.forEach((item, index) => {
+    const row = existing.get(item.id) ?? articleRow(item, compact);
+    const text = getTitle(item);
+    const title = row.querySelector('.article-title');
+    // Compare the source value separately so Chrome can retain its translated DOM.
+    if (title.dataset.source !== text) {
+      title.textContent = text;
+      title.dataset.source = text;
+    }
+    const translated = settings.autoTitles === true && settings.translation && Boolean(generated(item, 'title'));
+    title.title = translated ? t('translated') : '';
+    if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
+  });
+}
+function applyTheme() {
+  const theme = settings.theme === 'system' ? (systemTheme.matches ? 'graphite' : 'forest') : settings.theme;
+  document.documentElement.dataset.theme = theme;
+  if (miniWindow) miniWindow.document.documentElement.dataset.theme = theme;
+  const background = getComputedStyle(document.documentElement).getPropertyValue('--deep').trim();
+  $('meta[name="theme-color"]').content = background;
 }
 function countText(count) { return `${count} ${t(count === 1 ? 'one' : 'count')}`; }
 function renderStatus() {
@@ -141,29 +187,50 @@ function renderStatus() {
 function renderFeed() {
   const visible = visibleItems();
   const active = document.activeElement?.dataset.article;
-  const rows = visible.slice(0, limit).map(item => articleRow(item, false));
-  $('#feed').replaceChildren(...rows);
-  if (active) rows.find(row => row.firstChild.dataset.article === active)?.firstChild.focus({preventScroll: true});
-  $('#count').textContent = countText(visible.length);
+  renderRows(feed, visible.slice(0, limit), false, feedTitle);
+  if (active && document.activeElement?.dataset.article !== active) {
+    [...feed.querySelectorAll('button')].find(node => node.dataset.article === active)?.focus({preventScroll: true});
+  }
+  const count = countText(visible.length);
+  if ($('#count').dataset.source !== count) {
+    $('#count').textContent = count;
+    $('#count').dataset.source = count;
+  }
   $('#empty').hidden = Boolean(visible.length);
   $('#empty').textContent = t(refreshing ? 'waiting' : 'empty');
   $('#more').hidden = visible.length <= limit;
   $('#size').textContent = storageText();
   $('#storage-status').textContent = `${t('storage')} · ${storageText()}`;
   renderMini();
+  queueTitles();
+}
+function scheduleMini() {
+  if ((!miniWindow && !$('#mini-dialog').open) || miniFrame) return;
+  miniFrame = requestAnimationFrame(() => {
+    miniFrame = undefined;
+    renderMini();
+  });
 }
 function renderMini() {
-  const inside = $('#mini-dialog').open;
-  if (!miniWindow && !inside) return;
-  const root = miniWindow ? miniWindow.document : document;
-  const list = root.querySelector('#mini-list');
-  if (!list) return;
+  if (!miniWindow && !$('#mini-dialog').open) return;
+  const list = miniPanel.querySelector('#mini-list');
   const height = miniWindow ? miniWindow.innerHeight : $('#mini-dialog').clientHeight || 340;
   const count = Math.max(1, Math.ceil((height - 62) / 44));
   const visible = visibleItems();
+  const displayed = new Map([...feed.children].map(row =>
+    [row.dataset.article, row.querySelector('.article-title')?.textContent]));
+  // Chrome translates the opener. Read what it displays, including changes made after PiP opened.
+  renderRows(list, visible.slice(0, count), true, item => displayed.get(item.id) || feedTitle(item));
   list.style.maxHeight = Math.max(58, height - 80) + 'px';
-  list.replaceChildren(...visible.slice(0, count).map(item => articleRow(item, true)));
-  root.querySelector('#mini-count').textContent = countText(visible.length);
+  const counter = miniPanel.querySelector('#mini-count');
+  const countLabel = $('#count').textContent || countText(visible.length);
+  if (counter.textContent !== countLabel) counter.textContent = countLabel;
+  if (miniWindow) {
+    const root = miniWindow.document.documentElement;
+    root.lang = document.documentElement.lang;
+    root.dir = document.documentElement.classList.contains('translated-rtl') || document.body.classList.contains('translated-rtl')
+      ? 'rtl' : document.documentElement.dir;
+  }
 }
 async function openMini() {
   if (miniWindow || $('#mini-dialog').open) return;
@@ -173,12 +240,13 @@ async function openMini() {
       const pip = await window.documentPictureInPicture.requestWindow({width: 500, height: 390});
       const css = pip.document.createElement('link');
       css.rel = 'stylesheet';
-      css.href = new URL('../style.css', import.meta.url).href;
+      css.href = new URL('../style.css?v=2', import.meta.url).href;
       pip.document.head.append(css);
       pip.document.title = t('compact');
       pip.document.documentElement.lang = document.documentElement.lang;
       pip.document.body.append(panel);
       miniWindow = pip;
+      applyTheme();
       pip.addEventListener('resize', renderMini);
       pip.addEventListener('pagehide', () => {
         $('#mini-dialog').append(panel);
@@ -265,11 +333,11 @@ function renderReader() {
     picker.append(select);
     content.append(picker);
   }
-  if (settings.translation && record.generated?.[keyOf('title')]) {
+  if (settings.translation && generated(record, 'title')) {
     content.append(make('p', `${t('translated')} · ${t('originalTitle')}: ${record.title}`, 'meta'));
   }
-  const summary = record.generated?.[keyOf(readerTab)];
-  const translated = settings.translation && record.generated?.[keyOf('abstract')];
+  const summary = generated(record, readerTab);
+  const translated = settings.translation && generated(record, 'abstract');
   const excerpt = record.text?.slice(0, 2400);
   const original = link('', record.url, 'read-original');
   const heading = summary ? t('automated') : translated ? t('translated')
@@ -278,6 +346,11 @@ function renderReader() {
   original.append(make('p', summary || translated || excerpt || t(record.id ? 'insufficient' : 'knownReference')));
   original.append(make('span', t(readerTab === 'news' ? 'originalNews' : 'originalWork'), 'link-label'));
   content.append(original);
+  if (summary && translated) {
+    const block = make('section', '', 'reader-note');
+    block.append(make('strong', t('translated')), make('p', translated));
+    content.append(block);
+  }
   if (record.openUrl) {
     const access = link(t('openAccess'), record.openUrl, 'link-label');
     content.append(access);
@@ -291,8 +364,7 @@ function renderReader() {
       actions.append(aiButton('generate', readerTab, record));
       if (record.kind === 'work') actions.append(aiButton('explain', 'explain', record));
     }
-    const sameLanguage = record.language?.toLowerCase().split('-')[0] === settings.lang;
-    if (settings.ai && settings.translation && !sameLanguage) {
+    if (settings.ai && settings.translation && !sameLanguage(record)) {
       actions.append(aiButton('translateTitle', 'title', record));
       if (record.kind === 'work' && record.text?.length >= 100) actions.append(aiButton('translateAbstract', 'abstract', record));
     }
@@ -300,19 +372,19 @@ function renderReader() {
     pin.dataset.action = 'pin';
     actions.append(pin);
   }
-  if (aiJob) {
+  if (aiJob && !aiJob.automatic) {
     const cancel = button(t('cancel'), () => stopAI());
     cancel.dataset.action = 'cancel';
     actions.append(cancel);
   }
   content.append(actions);
-  const explanation = record.generated?.[keyOf('explain')];
+  const explanation = generated(record, 'explain');
   if (explanation) {
     const block = make('section', '', 'reader-note');
     block.append(make('strong', t('explanation')), make('p', explanation));
     content.append(block);
   }
-  const message = make('p', aiJob?.message || readerNote, 'reader-note meta');
+  const message = make('p', (!aiJob?.automatic && aiJob?.message) || readerNote, 'reader-note meta');
   message.id = 'reader-note';
   message.setAttribute('role', 'status');
   content.append(message);
@@ -335,7 +407,7 @@ function renderReader() {
 function aiButton(name, operation, record) {
   const control = button(t(name), () => runAI(operation, record));
   control.dataset.action = operation;
-  control.disabled = Boolean(aiJob);
+  control.disabled = Boolean(aiJob && !aiJob.automatic);
   return control;
 }
 async function pinRecord(record) {
@@ -360,6 +432,38 @@ async function lookupResearch(doi, control) {
   renderReader();
 }
 
+function showTranslation() {
+  $('#translation-choice').hidden = !ready || settings.autoTitles !== null;
+  const progress = $('#translation-progress');
+  progress.hidden = !autoEnabled() || (!aiJob?.automatic && !autoPause);
+  const state = autoPause === 'error' ? 'autoFailed' : 'autoPaused';
+  $('#translation-message').textContent = autoPause ? t(state) : aiJob?.message || t('autoWorking');
+  $('#pause-titles').textContent = t(autoPause ? 'resume' : 'pause');
+}
+function setAutomaticTitles(value) {
+  settings.autoTitles = value;
+  autoPause = '';
+  if (value) {
+    settings.ai = true;
+    settings.translation = true;
+  } else if (aiJob?.automatic) {
+    stopAI();
+  }
+  saveSettings();
+  renderSettings();
+  renderFeed();
+  showTranslation();
+}
+function queueTitles() {
+  if (autoTimer || !autoEnabled() || aiJob || autoPause || $('#reader').open || $('#settings').open) return;
+  autoTimer = setTimeout(() => {
+    autoTimer = undefined;
+    if (!autoEnabled() || aiJob || autoPause || $('#reader').open || $('#settings').open) return;
+    const next = visibleItems().slice(0, limit).find(item =>
+      /\p{Letter}/u.test(item.title) && !sameLanguage(item) && !generated(item, 'title'));
+    if (next) runAI('title', next, true);
+  }, 180);
+}
 function terminateAI() {
   clearTimeout(aiIdle);
   aiWorker?.terminate();
@@ -369,20 +473,30 @@ function terminateAI() {
 function stopAI() {
   aiJob = undefined;
   terminateAI();
+  showTranslation();
   renderReader();
 }
-async function runAI(operation, record) {
-  if (aiJob || !settings.ai) return;
-  const job = {message: t('loadingModel'), version: historyVersion, id: record.id, lang: settings.lang, operation};
+async function runAI(operation, record, automatic = false) {
+  if (!settings.ai || (aiJob && (automatic || !aiJob.automatic))) return;
+  if (aiJob?.automatic) stopAI();
+  const job = {
+    message: t('loadingModel'), version: historyVersion, id: record.id, lang: settings.lang, operation,
+    source: (operation === 'title' ? record.title : record.text).slice(0, operation === 'abstract' ? 6500 : 4500),
+    automatic
+  };
   aiJob = job;
-  readerNote = '';
+  if (!automatic) readerNote = '';
+  showTranslation();
   renderReader();
-  let device = settings.device === 'wasm' ? 'wasm' : 'webgpu';
+  let device = 'wasm';
   try {
-    if (device === 'webgpu' && !await navigator.gpu?.requestAdapter()) device = 'wasm';
-  } catch { device = 'wasm'; }
+    if (settings.device !== 'wasm' && !preferCpu) {
+      const adapter = await navigator.gpu?.requestAdapter();
+      if (adapter?.features.has('shader-f16')) device = 'webgpu';
+    }
+  } catch { /* CPU is available when WebGPU or shader-f16 is unavailable. */ }
   if (aiJob !== job) return;
-  if (!aiConsent.has(device)) {
+  if (!automatic && !aiConsent.has(device) && !autoEnabled()) {
     const estimate = device === 'wasm' ? '2,0 GB' : '1,4 GB';
     if (!confirm(t('consent').replace('{size}', estimate))) {
       stopAI();
@@ -390,49 +504,81 @@ async function runAI(operation, record) {
     }
     aiConsent.add(device);
   }
+  dispatchAI(job, device);
+}
+function dispatchAI(job, device) {
   clearTimeout(aiIdle);
   if (device !== aiDevice) terminateAI();
   try {
-    aiWorker ??= new Worker(new URL('./ai-worker.js', import.meta.url), {type: 'module'});
+    aiWorker ??= new Worker(new URL('./ai-worker.js?v=2', import.meta.url), {type: 'module'});
     aiDevice = device;
-    aiWorker.onerror = event => failAI(job, event.message);
+    job.device = device;
+    aiWorker.onerror = event => failAI(job, {type: 'error', message: event.message});
     aiWorker.onmessage = ({data}) => finishAI(job, data);
-    aiWorker.postMessage({
-      device, operation, lang: settings.lang,
-      source: (operation === 'title' ? record.title : record.text).slice(0, operation === 'abstract' ? 6500 : 4500)
-    });
-  } catch (error) { failAI(job, error.message); }
+    aiWorker.postMessage({device, operation: job.operation, lang: job.lang, source: job.source});
+  } catch (error) {
+    failAI(job, {type: 'error', message: error.message});
+  }
 }
-function failAI(job, message) {
+function aiMessage(job, message) {
+  job.message = message;
+  if (job.automatic) showTranslation();
+  else {
+    const note = $('#reader-note');
+    if (note) note.textContent = message;
+  }
+}
+function failAI(job, data) {
   if (aiJob !== job) return;
-  readerNote = [t('aiError'), message, aiDevice === 'webgpu' ? t('wasmHint') : ''].filter(Boolean).join(' ');
+  const invalid = data.type === 'invalid';
+  const gpuError = /webgpu|shader|gpu device|float16|execution provider|invalid logits|probabilit|\bnan\b/i.test(data.message || '');
+  if (job.device === 'webgpu' && (invalid || gpuError)) {
+    const accepted = job.automatic || autoEnabled() || aiConsent.has('wasm') || confirm(t('tryCPU'));
+    if (accepted) {
+      if (!job.automatic && !autoEnabled()) aiConsent.add('wasm');
+      preferCpu = true;
+      aiMessage(job, t('cpuRetry'));
+      dispatchAI(job, 'wasm');
+      return;
+    }
+  }
+  if (job.automatic) autoPause = 'error';
+  else readerNote = [t(invalid ? 'invalidAnswer' : 'aiError'), data.message,
+    job.device === 'webgpu' ? t('wasmHint') : ''].filter(Boolean).join(' ');
   stopAI();
 }
 async function finishAI(job, data) {
   if (aiJob !== job) return;
-  if (data.type === 'error') {
-    failAI(job, data.message);
+  if (data.type === 'error' || data.type === 'invalid') {
+    failAI(job, data);
     return;
   }
   if (data.type === 'progress' || data.type === 'generating') {
-    job.message = data.type === 'generating' ? t('writing')
-      : `${t('loadingModel')} ${Math.round(data.percent || 0)}% · ${data.file || ''}`;
-    const note = $('#reader-note');
-    if (note) note.textContent = job.message;
+    const progress = `${t('loadingModel')} ${Math.round(data.percent || 0)}% · ${data.file || ''}`;
+    aiMessage(job, data.type === 'generating' ? t(job.automatic ? 'autoWorking' : 'writing') : progress);
     return;
   }
   if (data.type !== 'answer') return;
+  if (!validGenerated(data.answer)) {
+    failAI(job, {type: 'invalid'});
+    return;
+  }
   try {
     if (job.version === historyVersion) {
       const fields = {generated: {[job.lang + ':' + job.operation]: data.answer}};
       useHistory(await updateArticles([], {patch: {id: job.id, fields}}));
-      renderFeed();
     }
-  } catch { readerNote = t('localError'); }
-  if (aiJob !== job) return;
-  aiJob = undefined;
-  aiIdle = setTimeout(terminateAI, 2 * 60 * 1000);
-  renderReader();
+  } catch {
+    if (job.automatic) autoPause = 'error';
+    else readerNote = t('localError');
+  }
+  if (aiJob === job) {
+    aiJob = undefined;
+    aiIdle = setTimeout(terminateAI, 2 * 60 * 1000);
+  }
+  showTranslation();
+  renderFeed();
+  if (!job.automatic || selected === job.id) renderReader();
 }
 
 function setStatus(id, state, detail = '') {
@@ -475,6 +621,8 @@ function renderSources() {
 }
 function renderSettings() {
   $('#language').value = settings.lang;
+  $('#theme').value = settings.theme;
+  $('#auto-titles').checked = settings.autoTitles === true;
   $('#use-ai').checked = settings.ai;
   $('#use-translation').checked = settings.translation;
   $('#device').value = settings.device;
@@ -634,6 +782,32 @@ async function refresh(all = false, onlySource = '') {
 }
 
 function registerControls() {
+  systemTheme.addEventListener('change', applyTheme);
+  const translationObserver = new MutationObserver(scheduleMini);
+  translationObserver.observe(feed, {subtree: true, childList: true, characterData: true});
+  translationObserver.observe($('#count'), {subtree: true, childList: true, characterData: true});
+  for (const root of [document.documentElement, document.body]) {
+    translationObserver.observe(root, {attributes: true, attributeFilter: ['lang', 'dir', 'class']});
+  }
+  $('#enable-titles').onclick = () => setAutomaticTitles(true);
+  $('#keep-titles').onclick = () => setAutomaticTitles(false);
+  $('#pause-titles').onclick = () => {
+    if (autoPause) {
+      autoPause = '';
+      queueTitles();
+    } else {
+      autoPause = 'paused';
+      if (aiJob?.automatic) stopAI();
+    }
+    showTranslation();
+  };
+  $('#auto-titles').onchange = event => setAutomaticTitles(event.target.checked);
+  $('#theme').onchange = event => {
+    settings.theme = event.target.value;
+    applyTheme();
+    saveSettings();
+  };
+  $('#settings').addEventListener('close', queueTitles);
   $('#search').oninput = () => { limit = pageSize; renderFeed(); };
   $('#more').onclick = () => { limit += pageSize; renderFeed(); };
   $('#refresh').onclick = () => refresh(true);
@@ -644,6 +818,7 @@ function registerControls() {
   $('#reader').addEventListener('close', () => {
     const row = [...$('#feed').querySelectorAll('button')].find(node => node.dataset.article === selected);
     row?.focus({preventScroll: true});
+    queueTitles();
   });
   $('#sources-button').onclick = () => { renderSources(); $('#source-dialog').showModal(); };
   $('#settings-button').onclick = () => { renderSettings(); $('#settings').showModal(); };
@@ -652,6 +827,8 @@ function registerControls() {
   $('#xml-file').onchange = importFeed;
   $('#language').onchange = event => {
     settings.lang = event.target.value;
+    autoPause = '';
+    if (aiJob?.automatic) stopAI();
     saveSettings();
     languageUI();
     renderSettings();
@@ -659,19 +836,26 @@ function registerControls() {
     renderFeed();
     renderStatus();
     renderSources();
+    showTranslation();
   };
   $('#use-ai').onchange = event => {
     settings.ai = event.target.checked;
     if (!settings.ai) stopAI();
     saveSettings();
+    showTranslation();
+    queueTitles();
   };
   $('#use-translation').onchange = event => {
     settings.translation = event.target.checked;
+    if (!settings.translation && aiJob?.automatic) stopAI();
     saveSettings();
+    showTranslation();
     renderFeed();
   };
   $('#device').onchange = event => {
     settings.device = event.target.value;
+    preferCpu = false;
+    autoPause = '';
     stopAI();
     saveSettings();
   };
@@ -721,13 +905,18 @@ async function start() {
   try {
     const [preferences, saved] = await Promise.all([read('settings', 'preferences'), read('articles')]);
     settings = {...defaults, ...preferences};
-    useHistory({items: saved, size: historySize(saved)});
+    const needsCleanup = saved.some(item => Object.values(item.generated ?? {}).some(text => !validGenerated(text)));
+    const history = needsCleanup ? await updateArticles([], {cleanGenerated: true})
+      : {items: saved, size: historySize(saved)};
+    useHistory(history);
     ready = true;
   } catch {
     notice(t('localError'));
   }
+  applyTheme();
   languageUI();
   registerControls();
+  showTranslation();
   renderFilters();
   renderFeed();
   renderStatus();

@@ -1,7 +1,7 @@
 # FeedCientificoAutonomo
 ## Game Design Document / Documento de Design do Sistema
 
-**Versão do documento:** 0.2.0 — Design e implementação do MVP  
+**Versão do documento:** 0.3.0 — Tradução no feed, temas e tratamento de falhas da IA  
 **Tipo:** Portal de divulgação e acompanhamento científico  
 **Plataforma:** Web HTML5 / Progressive Web App (PWA)  
 **Hospedagem:** GitHub Pages  
@@ -18,7 +18,7 @@ A interface é uma página HTML5 estática, com suporte a PWA, português brasil
 
 Na abertura e na atualização manual, o coletor tenta consultar todas as categorias ativas. No ciclo periódico de cinco minutos, as categorias se alternam em lotes de até três por fonte acadêmica. A página também tenta atualizar ao voltar após pelo menos 15 segundos fora de foco, com intervalo mínimo de 30 segundos desde a última tentativa. A consulta respeita a espera solicitada pelas APIs.
 
-Os pesos são baixados mediante solicitação de uma função de IA e confirmação do usuário. O modelo é executado em um Web Worker. O resumo científico usa o resumo disponível via API. O resumo jornalístico usa o texto do feed. A tradução abrange o título e o resumo acadêmico disponibilizado pela fonte. A edição preserva o link original e identifica o texto gerado como automatizado.
+Os pesos são baixados mediante solicitação de uma função de IA e confirmação do usuário. O modelo é executado em um Web Worker. O resumo científico usa o resumo disponível via API. O resumo jornalístico usa o texto do feed. A tradução abrange o título e o resumo acadêmico disponibilizado pela fonte. No primeiro acesso à versão 0.2.0, a home oferece a tradução automática dos títulos visíveis como opção. Os títulos são processados um de cada vez e permanecem no idioma original até a conclusão. A tradução automática acompanha o idioma de apresentação e pode ser pausada ou desativada. A edição preserva o link original e identifica o texto gerado como automatizado.
 
 O histórico guarda artigos com suas sínteses e traduções em IndexedDB. A cota lógica de 200 MB é medida pela representação JSON em UTF-8. A limpeza prioriza itens antigos desafixados e tenta reduzir para 190 MB. Em caso de saturação por itens fixados, os fixados mais antigos só são retirados até restabelecer o teto. Preferências, cache da interface e cache do modelo são medidos à parte.
 
@@ -300,7 +300,7 @@ Os resumos deverão preservar nomes, números, resultados e limitações descrit
 
 A IA não poderá inventar resultados ou apresentar inferências como descobertas confirmadas.
 
-Todos os textos produzidos pela IA deverão ser identificados como sínteses automatizadas.
+Os textos produzidos pela IA devem ter identificação de origem. Saídas sem texto válido ou dominadas por pontuação repetida são descartadas. Resultados inválidos salvos pela versão anterior são removidos na abertura. O processamento pode repetir em WASM se o WebGPU falhar, respeitando a escolha de download.
 
 A IA deverá utilizar apenas o conteúdo efetivamente disponível no sistema. Quando não houver texto suficiente, deverá informar a limitação.
 
@@ -353,7 +353,7 @@ A quantidade de títulos apresentados deverá ser calculada conforme a altura di
 
 O mini aplicativo acompanha a lista filtrada, calcula quantos títulos mostrar pela altura da janela e atualiza a lista após uma nova coleta.
 
-A interface compacta não deverá carregar o modelo de inteligência artificial.
+A interface compacta acompanha o texto exibido na lista principal, incluindo traduções feitas pelo DeepSeek e mudanças realizadas na página principal pelo tradutor do Chrome. A abertura do compacto por si só não inicia o download do modelo.
 
 Quando o navegador não suportar Document Picture-in-Picture, deverá existir uma alternativa de janela compacta convencional ou apresentação dentro da própria página.
 
@@ -381,6 +381,7 @@ O usuário deverá poder:
 - Adicionar e remover fontes.
 - Ativar e desativar categorias.
 - Escolher o idioma de apresentação.
+- Selecionar o tema visual entre Sistema, Verde claro, Preto e cinza e Azul claro. A preferência local também vale no modo compacto.
 - Habilitar ou desabilitar traduções.
 - Consultar o armazenamento utilizado.
 - Limpar o histórico.
